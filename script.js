@@ -160,7 +160,7 @@ function notifications() {
   return shell('notifications', `<div class="head"><h1 style="font-size:2.2rem">Notifications</h1></div><div class="card" style="max-width:640px"><p>${msg}</p><div class="row" style="margin:.9rem 0 1.2rem">${pm === 'default' ? `<button class="btn" data-act="perm">Allow notifications</button>` : ''}${pm === 'granted' ? `<button class="btn ghost" data-act="testn">Send a local test</button><button class="btn" data-act="enablebg">${localStorage.getItem(PUSH_ENABLED_KEY) === '1' ? 'Refresh background setup' : 'Enable background reminders'}</button><button class="btn ghost" data-act="testpush">Send a background test</button>` : ''}</div>
   <div class="sw"><label for="p-notif">Send reminders</label><input id="p-notif" type="checkbox" data-pref="notif" ${s.notif ? 'checked' : ''}></div>
   ${Object.entries(TYPES).map(([k, v]) => `<div class="sw"><label for="p-${k}">${v.l} reminders</label><input id="p-${k}" type="checkbox" data-pref="${k}" ${s[k] !== false ? 'checked' : ''}></div>`).join('')}
-  <div class="sw"><label for="p-time">Earliest reminder time</label><input id="p-time" type="time" data-pref="time" value="${s.time}" style="width:auto"></div><p class="sm mute" style="margin-top:.8rem">Background setup: ${localStorage.getItem(PUSH_ENABLED_KEY) === '1' ? 'Enabled on this browser.' : 'Not enabled yet. Select Enable background reminders.'} Background checks run about every 15 minutes on this hosting plan. Your device/browser settings control notification sound.</p></div>`);
+  <div class="sw"><label for="p-time">Earliest reminder time</label><input id="p-time" type="time" data-pref="time" value="${s.time}" style="width:auto"></div><p class="sm mute" style="margin-top:.8rem">Background setup: ${localStorage.getItem(PUSH_ENABLED_KEY) === '1' ? 'Enabled on this browser.' : 'Not enabled yet. Select Enable background reminders.'} Background checks run about every 15 minutes on this hosting plan. On Windows, Chrome must be allowed to run in the background; fully exiting Chrome can stop web push. Sound follows your system notification settings, not a custom alarm tone.</p></div>`);
 }
 const TIPS = ['Water deeply but less often. Roots grow where the water goes.', 'Rotate pots a quarter turn weekly for even growth.', 'Check the top inch of soil with a finger before watering.', 'Use pots with drainage holes. Standing water rots roots.', 'Dust blocks light. Wipe broad leaves every few weeks.', 'Water with room-temperature water to avoid shocking roots.', 'Yellow lower leaves usually mean too much water.', 'Group plants together to raise humidity naturally.', 'Feed only during active growth, and never on dry soil.', 'Prune dead leaves promptly. The plant redirects energy.', 'Repot when roots circle the pot, going up just one size.', 'Morning is the best time to water outdoor plants.'];
 const SEASON = m => m >= 2 && m <= 4 ? ['Summer', 'Water more often and move sun-lovers away from harsh afternoon glass.'] : m >= 5 && m <= 8 ? ['Monsoon', 'Hold back on watering when it’s humid and watch for fungus on leaves.'] : ['Winter', 'Growth slows. Water and feed less, and keep plants away from cold drafts.'];
@@ -296,22 +296,24 @@ function makePushSchedule() {
   };
 }
 async function syncPushData(showToast) {
-  if (localStorage.getItem(PUSH_ENABLED_KEY) !== '1') return;
+  if (localStorage.getItem(PUSH_ENABLED_KEY) !== '1') return false;
   const payload = makePushSchedule();
-  if (!payload) return;
+  if (!payload) return false;
   try {
     await pushApi('/api/push/sync', payload);
     if (showToast) toast('Your plant schedules are synced for background reminders.');
+    return true;
   } catch (err) {
     console.warn('Background reminder sync failed', err);
     if (showToast) toast('Could not sync reminders: ' + err.message);
+    return false;
   }
 }
 let pushSyncTimer = null;
 function queuePushSync() {
   if (typeof window === 'undefined' || localStorage.getItem(PUSH_ENABLED_KEY) !== '1') return;
   if (pushSyncTimer) clearTimeout(pushSyncTimer);
-  pushSyncTimer = setTimeout(() => { syncPushData(false); }, 1200);
+  pushSyncTimer = setTimeout(() => { syncPushData(false).then(ok => { if (!ok) toast('Background schedule could not sync. Your server reminder list may be out of date.'); }); }, 1200);
 }
 async function enableBackgroundPush() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
@@ -339,7 +341,8 @@ async function enableBackgroundPush() {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata'
     });
     localStorage.setItem(PUSH_ENABLED_KEY, '1');
-    await syncPushData(false);
+    const synced = await syncPushData(false);
+    if (!synced) { localStorage.removeItem(PUSH_ENABLED_KEY); throw new Error('The device subscription saved, but your plant schedules did not sync. Please retry.'); }
     toast('Background reminders enabled on this browser.');
     render(true);
   } catch (err) {
