@@ -1,6 +1,8 @@
 /* Sprout — vanilla JS plant care app. All data persists in localStorage ("sprout.v1"). */
 'use strict';
 const KEY = 'sprout.v1', $ = (s, r = document) => r.querySelector(s);
+const PUSH_DEVICE_KEY = 'sprout.device.key', PUSH_ENABLED_KEY = 'sprout.push.enabled';
+const PUSH_PUBLIC_KEY = 'BLUOUKiagnMcFL8OIc7M6s4m0A5_qWoQAfdhTFxRzUajvFwmUS24X0gQ-QwT6SPcO6hgTfQmcF7CC0J1z-xJd1g';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -39,7 +41,7 @@ const validDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && ymd(pd(s)) === s;
 
 /* ---------- Store ---------- */
 let S = (() => { try { return JSON.parse(localStorage.getItem(KEY)) } catch { return null } })() || { users: [], session: null, data: {} };
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('Storage is full. Try a smaller photo.'); } };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); queuePushSync(); } catch { toast('Storage is full. Try a smaller photo.'); } };
 const U = () => S.users.find(u => u.id === S.session), D = () => S.data[S.session];
 async function hash(p) { if (window.crypto?.subtle) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('sprout:' + p)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); } return btoa('sprout:' + p); }
 
@@ -155,10 +157,10 @@ function calendar() {
 function notifications() {
   const s = D().settings, sup = 'Notification' in window, pm = sup ? Notification.permission : 'unsupported';
   const msg = { granted: 'Browser notifications are on.', denied: 'Notifications are blocked. Allow them in your browser’s site settings, then reload.', default: 'Allow notifications so Sprout can remind you when tasks are due.', unsupported: 'This browser does not support notifications.' }[pm];
-  return shell('notifications', `<div class="head"><h1 style="font-size:2.2rem">Notifications</h1></div><div class="card" style="max-width:640px"><p>${msg}</p><div class="row" style="margin:.9rem 0 1.2rem">${pm === 'default' ? `<button class="btn" data-act="perm">Allow notifications</button>` : ''}${pm === 'granted' ? `<button class="btn ghost" data-act="testn">Send a test</button>` : ''}</div>
+  return shell('notifications', `<div class="head"><h1 style="font-size:2.2rem">Notifications</h1></div><div class="card" style="max-width:640px"><p>${msg}</p><div class="row" style="margin:.9rem 0 1.2rem">${pm === 'default' ? `<button class="btn" data-act="perm">Allow notifications</button>` : ''}${pm === 'granted' ? `<button class="btn ghost" data-act="testn">Send a local test</button><button class="btn" data-act="enablebg">${localStorage.getItem(PUSH_ENABLED_KEY) === '1' ? 'Refresh background setup' : 'Enable background reminders'}</button><button class="btn ghost" data-act="testpush">Send a background test</button>` : ''}</div>
   <div class="sw"><label for="p-notif">Send reminders</label><input id="p-notif" type="checkbox" data-pref="notif" ${s.notif ? 'checked' : ''}></div>
   ${Object.entries(TYPES).map(([k, v]) => `<div class="sw"><label for="p-${k}">${v.l} reminders</label><input id="p-${k}" type="checkbox" data-pref="${k}" ${s[k] !== false ? 'checked' : ''}></div>`).join('')}
-  <div class="sw"><label for="p-time">Earliest reminder time</label><input id="p-time" type="time" data-pref="time" value="${s.time}" style="width:auto"></div><p class="sm mute" style="margin-top:.8rem">Reminders fire while Sprout is open in a browser tab.</p></div>`);
+  <div class="sw"><label for="p-time">Earliest reminder time</label><input id="p-time" type="time" data-pref="time" value="${s.time}" style="width:auto"></div><p class="sm mute" style="margin-top:.8rem">Background setup: ${localStorage.getItem(PUSH_ENABLED_KEY) === '1' ? 'Enabled on this browser.' : 'Not enabled yet. Select Enable background reminders.'} Background checks run about every 15 minutes on this hosting plan. Your device/browser settings control notification sound.</p></div>`);
 }
 const TIPS = ['Water deeply but less often. Roots grow where the water goes.', 'Rotate pots a quarter turn weekly for even growth.', 'Check the top inch of soil with a finger before watering.', 'Use pots with drainage holes. Standing water rots roots.', 'Dust blocks light. Wipe broad leaves every few weeks.', 'Water with room-temperature water to avoid shocking roots.', 'Yellow lower leaves usually mean too much water.', 'Group plants together to raise humidity naturally.', 'Feed only during active growth, and never on dry soil.', 'Prune dead leaves promptly. The plant redirects energy.', 'Repot when roots circle the pot, going up just one size.', 'Morning is the best time to water outdoor plants.'];
 const SEASON = m => m >= 2 && m <= 4 ? ['Summer', 'Water more often and move sun-lovers away from harsh afternoon glass.'] : m >= 5 && m <= 8 ? ['Monsoon', 'Hold back on watering when it’s humid and watch for fungus on leaves.'] : ['Winter', 'Growth slows. Water and feed less, and keep plants away from cold drafts.'];
@@ -213,7 +215,8 @@ const A = {
   mo: id => { const n = new Date(), c = ui.cal; if (id === '0') { ui.cal = { y: n.getFullYear(), m: n.getMonth() }; ui.sel = today(); } else { const d = new Date(c.y, c.m + +id, 1); ui.cal = { y: d.getFullYear(), m: d.getMonth() }; } render(true); },
   day: id => { ui.sel = id; render(true); },
   perm: async () => { let r; try { r = await Notification.requestPermission(); } catch { } if (r === 'granted') { toast('Notifications enabled.'); checkDue(); } else if (r === 'denied') toast('Notifications were blocked. Change this in your browser’s site settings.'); render(true); },
-  testn: async () => toast(await notify('Sprout', 'Notifications are working.', 'sprout-test') ? 'Test notification sent.' : 'Could not show a notification. Check your browser and system notification settings.'),
+  testn: async () => toast(await notify('Sprout', 'Notifications are working.', 'sprout-test') ? 'Local test notification sent.' : 'Could not show a notification. Check your browser and system notification settings.'),
+  enablebg: () => enableBackgroundPush(), testpush: () => sendBackgroundTest(),
   reset: () => ask('Replace your plants and tasks with the sample set?', 'Reset data', () => { S.data[S.session] = seedData(); save(); toast('Sample data restored.'); render(true); })
 };
 const setErr = (f, e) => { f.querySelectorAll('.err').forEach(x => x.textContent = e[x.dataset.e] || ''); return !Object.keys(e).length; };
@@ -247,6 +250,116 @@ document.addEventListener('change', e => { const t = e.target; if (t.dataset.liv
   fr.readAsDataURL(t.files[0]); });
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 
+/* ---------- Background Web Push reminders ---------- */
+function base64UrlBytes(value) {
+  const pad = '='.repeat((4 - value.length % 4) % 4);
+  const raw = atob((value + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+function deviceToken() {
+  let token = localStorage.getItem(PUSH_DEVICE_KEY);
+  if (!token) {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    let raw = '';
+    bytes.forEach(b => raw += String.fromCharCode(b));
+    token = btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    localStorage.setItem(PUSH_DEVICE_KEY, token);
+  }
+  return token;
+}
+async function pushApi(path, body) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + deviceToken() },
+    body: JSON.stringify(body || {})
+  });
+  let data = {};
+  try { data = await response.json(); } catch { }
+  if (!response.ok) throw new Error(data.error || ('Server returned ' + response.status));
+  return data;
+}
+function makePushSchedule() {
+  const d = D();
+  if (!d) return null;
+  return {
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
+    settings: { enabled: !!d.settings.notif, time: d.settings.time || '08:00' },
+    tasks: d.tasks.map(t => {
+      const p = plantOf(t.plantId);
+      return p ? {
+        id: String(t.id), plantName: String(p.name).slice(0, 100),
+        type: String(t.type), next: String(t.next),
+        enabled: d.settings[t.type] !== false
+      } : null;
+    }).filter(Boolean)
+  };
+}
+async function syncPushData(showToast) {
+  if (localStorage.getItem(PUSH_ENABLED_KEY) !== '1') return;
+  const payload = makePushSchedule();
+  if (!payload) return;
+  try {
+    await pushApi('/api/push/sync', payload);
+    if (showToast) toast('Your plant schedules are synced for background reminders.');
+  } catch (err) {
+    console.warn('Background reminder sync failed', err);
+    if (showToast) toast('Could not sync reminders: ' + err.message);
+  }
+}
+let pushSyncTimer = null;
+function queuePushSync() {
+  if (typeof window === 'undefined' || localStorage.getItem(PUSH_ENABLED_KEY) !== '1') return;
+  if (pushSyncTimer) clearTimeout(pushSyncTimer);
+  pushSyncTimer = setTimeout(() => { syncPushData(false); }, 1200);
+}
+async function enableBackgroundPush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    toast('This browser does not support background push notifications.');
+    return;
+  }
+  try {
+    let permission = Notification.permission;
+    if (permission === 'default') permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      toast('Allow browser notifications first, then enable background reminders.');
+      return;
+    }
+    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlBytes(PUSH_PUBLIC_KEY)
+      });
+    }
+    await pushApi('/api/push/subscribe', {
+      subscription: subscription.toJSON(),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata'
+    });
+    localStorage.setItem(PUSH_ENABLED_KEY, '1');
+    await syncPushData(false);
+    toast('Background reminders enabled on this browser.');
+    render(true);
+  } catch (err) {
+    console.error('Could not enable background push', err);
+    toast('Background setup failed: ' + err.message);
+  }
+}
+async function sendBackgroundTest() {
+  try {
+    if (localStorage.getItem(PUSH_ENABLED_KEY) !== '1') {
+      toast('Enable background reminders first.');
+      return;
+    }
+    await pushApi('/api/push/test', {});
+    toast('Background test sent. Check Windows notifications.');
+  } catch (err) {
+    toast('Background test failed: ' + err.message);
+  }
+}
+
 /* ---------- Due-task browser notifications (once per task per due date) ---------- */
 /* Shows a notification via the service worker when one is active (required on Android Chrome),
    otherwise falls back to the Notification constructor. Resolves true on success. */
@@ -270,6 +383,7 @@ async function notify(title, body, tag) {
   } catch (err) { console.warn('Notification failed', err); return false; }
 }
 function checkDue() {
+  if (localStorage.getItem(PUSH_ENABLED_KEY) === '1') return;
   if (!U() || !('Notification' in window) || Notification.permission !== 'granted') return; const d = D(), s = d.settings, n = new Date(); if (!s.notif || `${pad(n.getHours())}:${pad(n.getMinutes())}` < s.time) return;
   d.tasks.filter(t => t.next <= today() && s[t.type] !== false).forEach(t => { const k = t.id + t.next, p = plantOf(t.plantId); if (!p || d.sent.includes(k)) return; d.sent.push(k); notify(`${taskLabel(t)} due`, `${p.name} · ${rel(t.next)}`, k).then(ok => { if (!ok) { d.sent = d.sent.filter(x => x !== k); save(); } }); });
   d.sent = d.sent.slice(-200); save();
