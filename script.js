@@ -157,10 +157,11 @@ function calendar() {
 function notifications() {
   const s = D().settings, sup = 'Notification' in window, pm = sup ? Notification.permission : 'unsupported';
   const msg = { granted: 'Browser notifications are on.', denied: 'Notifications are blocked. Allow them in your browser’s site settings, then reload.', default: 'Allow notifications so Sprout can remind you when tasks are due.', unsupported: 'This browser does not support notifications.' }[pm];
-  return shell('notifications', `<div class="head"><h1 style="font-size:2.2rem">Notifications</h1></div><div class="card" style="max-width:640px"><p>${msg}</p><div class="row" style="margin:.9rem 0 1.2rem">${pm === 'default' ? `<button class="btn" data-act="perm">Allow notifications</button>` : ''}${pm === 'granted' ? `<button class="btn ghost" data-act="testn">Send a local test</button><button class="btn" data-act="enablebg">${localStorage.getItem(PUSH_ENABLED_KEY) === '1' ? 'Refresh background setup' : 'Enable background reminders'}</button><button class="btn ghost" data-act="testpush">Send a background test</button>` : ''}</div>
+  return shell('notifications', `<div class="head"><h1 style="font-size:2.2rem">Notifications</h1></div><div class="card" style="max-width:640px"><p>${msg}</p><div class="row" style="margin:.9rem 0 1.2rem">${pm === 'default' ? `<button class="btn" data-act="perm">Allow notifications</button>` : ''}${pm === 'granted' ? `<button class="btn ghost" data-act="testn">Send a local test</button><button class="btn" data-act="enablebg">${localStorage.getItem(PUSH_ENABLED_KEY) === '1' ? 'Refresh background setup' : 'Enable background reminders'}</button><button class="btn ghost" data-act="testpush">Send a background test</button><button class="btn ghost" data-act="checkbg">Check background setup</button>` : ''}</div>
+  <p id="push-status" class="sm mute" role="status" aria-live="polite" style="margin:.4rem 0 1rem">The server subscription status will appear here after checking.</p>
   <div class="sw"><label for="p-notif">Send reminders</label><input id="p-notif" type="checkbox" data-pref="notif" ${s.notif ? 'checked' : ''}></div>
   ${Object.entries(TYPES).map(([k, v]) => `<div class="sw"><label for="p-${k}">${v.l} reminders</label><input id="p-${k}" type="checkbox" data-pref="${k}" ${s[k] !== false ? 'checked' : ''}></div>`).join('')}
-  <div class="sw"><label for="p-time">Earliest reminder time</label><input id="p-time" type="time" data-pref="time" value="${s.time}" style="width:auto"></div><p class="sm mute" style="margin-top:.8rem">Background setup: ${localStorage.getItem(PUSH_ENABLED_KEY) === '1' ? 'Enabled on this browser.' : 'Not enabled yet. Select Enable background reminders.'} Background checks run about every 15 minutes on this hosting plan. On Windows, Chrome must be allowed to run in the background; fully exiting Chrome can stop web push. Sound follows your system notification settings, not a custom alarm tone.</p></div>`);
+  <div class="sw"><label for="p-time">Earliest reminder time</label><input id="p-time" type="time" data-pref="time" value="${s.time}" style="width:auto"></div><p class="sm mute" style="margin-top:.8rem">Background checks run about every 15 minutes. Keep Chrome allowed to run background apps on Windows. Notifications use your system notification sound; a website cannot force a custom continuous alarm tone after its tab closes.</p></div>`);
 }
 const TIPS = ['Water deeply but less often. Roots grow where the water goes.', 'Rotate pots a quarter turn weekly for even growth.', 'Check the top inch of soil with a finger before watering.', 'Use pots with drainage holes. Standing water rots roots.', 'Dust blocks light. Wipe broad leaves every few weeks.', 'Water with room-temperature water to avoid shocking roots.', 'Yellow lower leaves usually mean too much water.', 'Group plants together to raise humidity naturally.', 'Feed only during active growth, and never on dry soil.', 'Prune dead leaves promptly. The plant redirects energy.', 'Repot when roots circle the pot, going up just one size.', 'Morning is the best time to water outdoor plants.'];
 const SEASON = m => m >= 2 && m <= 4 ? ['Summer', 'Water more often and move sun-lovers away from harsh afternoon glass.'] : m >= 5 && m <= 8 ? ['Monsoon', 'Hold back on watering when it’s humid and watch for fungus on leaves.'] : ['Winter', 'Growth slows. Water and feed less, and keep plants away from cold drafts.'];
@@ -186,7 +187,7 @@ function render(instant) {
   const V = { home, login: () => auth('login'), register: () => auth('register'), dashboard, plants, add: add_, schedules, calendar, notifications, tips, profile };
   const v = V[r] || home, my = ++tok; document.body.classList.remove('nav-open');
   if (r !== 'add') ui.edit = null;
-  const draw = () => { if (my === tok) { app.innerHTML = v(); window.scrollTo(0, 0); } };
+  const draw = () => { if (my === tok) { app.innerHTML = v(); window.scrollTo(0, 0); if (r === 'notifications' && 'Notification' in window && Notification.permission === 'granted') checkBackgroundStatus(false); } };
   if (instant || pub.includes(r)) { const y = scrollY; draw(); if (instant) scrollTo(0, y); } else { app.innerHTML = '<div class="load"><div class="spin" role="progressbar" aria-label="Loading"></div></div>'; setTimeout(draw, 220); }
 }
 window.addEventListener('hashchange', () => render());
@@ -216,7 +217,7 @@ const A = {
   day: id => { ui.sel = id; render(true); },
   perm: async () => { let r; try { r = await Notification.requestPermission(); } catch { } if (r === 'granted') { toast('Notifications enabled.'); checkDue(); } else if (r === 'denied') toast('Notifications were blocked. Change this in your browser’s site settings.'); render(true); },
   testn: async () => toast(await notify('Sprout', 'Notifications are working.', 'sprout-test') ? 'Local test notification sent.' : 'Could not show a notification. Check your browser and system notification settings.'),
-  enablebg: () => enableBackgroundPush(), testpush: () => sendBackgroundTest(),
+  enablebg: () => enableBackgroundPush(), testpush: () => sendBackgroundTest(), checkbg: () => checkBackgroundStatus(true),
   reset: () => ask('Replace your plants and tasks with the sample set?', 'Reset data', () => { S.data[S.session] = seedData(); save(); toast('Sample data restored.'); render(true); })
 };
 const setErr = (f, e) => { f.querySelectorAll('.err').forEach(x => x.textContent = e[x.dataset.e] || ''); return !Object.keys(e).length; };
@@ -350,6 +351,28 @@ async function enableBackgroundPush() {
     toast('Background setup failed: ' + err.message);
   }
 }
+async function checkBackgroundStatus(showToast = false) {
+  const el = document.getElementById('push-status');
+  if (el) el.textContent = 'Checking this browser’s subscription on the Sprout server…';
+  try {
+    const status = await pushApi('/api/push/status', {});
+    let message;
+    if (!status.serverReady) message = 'Server setup is incomplete: push or storage settings are missing.';
+    else if (!status.registered) message = 'This browser is NOT registered on the server. Click “Enable background reminders” on this page.';
+    else if (!status.remindersEnabled) message = 'This browser is registered, but “Send reminders” is turned off.';
+    else if (status.taskCount === 0) message = 'Browser connected. No plant-care tasks have synced yet.';
+    else message = 'Connected: ' + status.taskCount + ' plant-care tasks saved for ' + (status.timezone || 'this browser') + '.';
+    if (el) el.textContent = message;
+    if (showToast) toast(message);
+    return status;
+  } catch (error) {
+    const message = 'Server check failed: ' + error.message;
+    if (el) el.textContent = message;
+    if (showToast) toast(message);
+    return null;
+  }
+}
+
 async function sendBackgroundTest() {
   try {
     if (localStorage.getItem(PUSH_ENABLED_KEY) !== '1') {
