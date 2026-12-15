@@ -1,5 +1,5 @@
 import { handleSchedule } from '@vercel/schedules';
-import { allDevices, localClock, sendWebPush, writeDevice } from '../../_lib.js';
+import { allDevices, localClock, sendWebPush, writeDevice } from '../_lib.js';
 
 async function deliverDueReminders() {
   const records = await allDevices();
